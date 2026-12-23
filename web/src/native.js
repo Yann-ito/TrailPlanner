@@ -1,5 +1,6 @@
-/* Pont avec l'application iOS (WKWebView). Dans un navigateur, `native` vaut null et rien ne change. */
-const port = window.webkit?.messageHandlers?.trail;
+/* Pont avec l'application iOS (WKWebView en Swift, ou react-native-webview avec Expo). Dans un navigateur, `native` vaut null et rien ne change. */
+const rn = window.ReactNativeWebView;
+const port = window.webkit?.messageHandlers?.trail ?? (rn && { postMessage: (m) => rn.postMessage(JSON.stringify(m)) });
 export const native = port ? { send: (cmd, data = {}) => port.postMessage({ cmd, ...data }) } : null;
 export const haptic = (kind = "light") => { if (native) native.send("haptic", { kind }); else navigator.vibrate?.(kind === "light" ? 8 : 25); };
 /* Contexte non sécurisé (schéma propre à l'application, http local) : randomUUID peut manquer */

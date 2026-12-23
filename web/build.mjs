@@ -1,4 +1,4 @@
-// Fabrique ../index.html (site) et la page embarquée dans l'application iPhone, chacune en un seul fichier
+// Fabrique ../index.html (site) et la page embarquée dans les applications iPhone, chacune en un seul fichier
 import { build } from "esbuild";
 import { writeFileSync } from "node:fs";
 const r = await build({ entryPoints: ["src/main.jsx"], bundle: true, format: "esm", jsx: "automatic", minify: true, legalComments: "none", loader: { ".png": "dataurl", ".svg": "dataurl", ".txt": "text" }, outdir: "out", write: false, logLevel: "warning" });
@@ -27,4 +27,6 @@ writeFileSync("../index.html", page("viewport-fit=cover", `<link rel="manifest" 
 <meta name="apple-mobile-web-app-title" content="TrailPlanner">
 `, `<script>if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});</script>
 `));
-writeFileSync("../ios/TrailPlanner/TrailPlanner/index.html", page("maximum-scale=1, viewport-fit=cover"));
+const app = page("maximum-scale=1, viewport-fit=cover");
+writeFileSync("../ios/TrailPlanner/TrailPlanner/index.html", app);
+writeFileSync("../mobile/assets/carte.html", app);

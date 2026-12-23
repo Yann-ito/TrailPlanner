@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "TrailPlanner",
+    "slug": "trailplanner",
+    "scheme": "trailplanner",
+    "version": "1.0.0",
+    "platforms": ["ios"],
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.bob.trailplanner.expo",
+      "supportsTablet": false,
+      "icon": { "light": "./assets/icon.png", "dark": "./assets/icon-dark.png", "tinted": "./assets/icon-tinted.png" },
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "fr",
+        "CFBundleAllowMixedLocalizations": true,
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSSupportsOpeningDocumentsInPlace": false,
+        "CFBundleDocumentTypes": [
+          { "CFBundleTypeName": "Tracé GPX", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["com.topografix.gpx"] }
+        ],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "com.topografix.gpx",
+            "UTTypeDescription": "Tracé GPX",
+            "UTTypeConformsTo": ["public.xml"],
+            "UTTypeTagSpecification": { "public.filename-extension": ["gpx"], "public.mime-type": ["application/gpx+xml"] }
+          }
+        ]
+      }
+    },
+    "plugins": [
+      ["expo-splash-screen", { "image": "./assets/logo.png", "imageWidth": 104, "backgroundColor": "#F2F4F3" }],
+      ["expo-location", {
+        "locationWhenInUsePermission": "TrailPlanner affiche votre position sur la carte et enregistre vos sorties, même écran éteint. Votre position reste sur votre iPhone.",
+        "locationAlwaysAndWhenInUsePermission": false,
+        "locationAlwaysPermission": false,
+        "motionUsagePermission": false,
+        "isIosBackgroundLocationEnabled": true
+      }],
+      "expo-asset",
+      "expo-sharing"
+    ]
+  }
+}
