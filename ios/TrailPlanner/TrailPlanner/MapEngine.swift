@@ -113,7 +113,7 @@ final class MapEngine: NSObject, ObservableObject {
         case "save":
             if let key = message["key"] as? String { vault.set(message["value"] as? String, for: key) }
         case "settings":
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
         default:
             break
         }
@@ -154,7 +154,7 @@ extension MapEngine: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else { return .cancel }
         guard ["http", "https", "mailto", "tel"].contains(scheme) else { return .allow }
-        UIApplication.shared.open(url) // les liens s'ouvrent hors de l'application
+        UIApplication.shared.open(url, options: [:], completionHandler: nil) // les liens s'ouvrent hors de l'application
         return .cancel
     }
 
@@ -173,7 +173,7 @@ extension MapEngine: WKNavigationDelegate {
 extension MapEngine: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url { UIApplication.shared.open(url) }
+        if let url = navigationAction.request.url { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
         return nil
     }
 
