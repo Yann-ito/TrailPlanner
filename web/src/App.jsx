@@ -20,9 +20,10 @@ import { fetchGrades, fetchExtras, fetchDetails, fetchTags, knownTags, storeDeta
 import { CATEGORIES, suggestCategories, searchCategory, searchText, rank, wikiFor, identifyWay, describeWay, fetchPistes, wholePiste, PISTE_LEVEL, PISTE_TYPE, GROOMING } from "./places.js";
 import { groundAt, slopeAt, aroundOsm } from "./ground.js";
 import { tameCamera, steadyDrag, farDetail, adaptQuality, liftLayer } from "./map3d.js";
-import { I, Sym, SpotBadge, Panel, WindRose, ResultRow, kindLabel, iconFor } from "./ui.jsx";
+import { I, Sym, SpotBadge, EyeButton, pinSvg, Panel, WindRose, ResultRow, kindLabel, iconFor } from "./ui.jsx";
 import { LibraryPanel, Swatches, DEFAULT_FOLDER, COLORS } from "./Library.jsx";
-import { LinkedPlaces, Grip, Ghost, useDrag, along, sameRef, NEARBY_M } from "./Linked.jsx";
+import { Stats, TraceFacts, steepest } from "./Trace.jsx";
+import { LinkedPlaces, Grip, slide, useDrag, along, sameRef, NEARBY_M } from "./Linked.jsx";
 import { OutingPanel, useGps, Tracker, useClock, clock } from "./Outing.jsx";
 import { gps, recTime } from "./gps.js";
 import { native, haptic } from "./native.js";
@@ -208,13 +209,6 @@ const useDrape = (coords) => {
   useEffect(() => { let on = true; setP(null); if (coords?.length > 1) drape(coords, 20).then((c) => on && setP(buildRoute(c))).catch(() => {}); return () => { on = false; }; }, [coords]);
   return p;
 };
-/** Pente la plus forte, mesurée sur des fenêtres de 60 m */
-function steepest(profile) {
-  let best = 0;
-  let j = 0;
-  for (let i = 0; i < profile.length; i++) { while (j < profile.length - 1 && profile[j].d - profile[i].d < 60) j++; const d = profile[j].d - profile[i].d; if (d >= 50) best = Math.max(best, Math.abs(profile[j].ele - profile[i].ele) / d); }
-  return Math.round(best * 100);
-}
 
 function Wiki({ obj, tags }) {
   const [w, setW] = useState(null);
@@ -283,7 +277,7 @@ function Ground({ g }) {
   );
 }
 
-function PlacePanel({ obj, targets, onLink, onClose, onFrom, onTo, onSave, onEditSpot }) {
+function PlacePanel({ obj, eye, targets, onLink, onClose, onFrom, onTo, onSave, onEditSpot }) {
   const [tags, setTags] = useState(null);
   const [status, setStatus] = useState("idle");
   const [ele, setEle] = useState(null);
@@ -326,14 +320,14 @@ function PlacePanel({ obj, targets, onLink, onClose, onFrom, onTo, onSave, onEdi
   const fly = obj.subclass?.startsWith("ff_");
   const useful = tags && Object.keys(tags).some((k) => /opening_hours|phone|website|email|description|operator|internet|shower|fee|seasonal|contact|wheelchair|capacity|beds/.test(k));
   return (
-    <Panel title={obj.name || land || kindLabel(obj)} onClose={onClose} footer={(
+    <Panel title={obj.name || land || kindLabel(obj)} onClose={onClose} tools={eye} footer={(
       <>
         <button type="button" className="btn" onClick={() => onFrom(obj)}><I n="from" s={18} />Depuis ici</button>
         <button type="button" className="btn btn--main" onClick={() => onTo(obj)}><I n="to" s={18} />Vers ici</button>
       </>
     )}>
       <div className="place">
-        {obj.spot ? <SpotBadge kind={obj.spot.kind} s={52} /> : <span className="seal__disc seal__disc--card">{icon ? <Sym n={icon} s={27} /> : <i />}</span>}
+        {obj.spot ? <SpotBadge kind={obj.spot.kind} s={52} /> : <span className="place__sym">{icon ? <Sym n={icon} s={27} /> : <i />}</span>}
         <div className="place__what"><b>{obj.spot ? spotKind(obj.spot.kind).label : bare ? "Point choisi" : kindLabel(obj)}</b>
           {obj.where && <span className="muted">{obj.where}</span>}
           <button type="button" className="coord" title="Copier" onClick={() => { navigator.clipboard?.writeText(`${fmtCoord(obj.lat)}, ${fmtCoord(obj.lng)}`); }}>{fmtCoord(obj.lat)}, {fmtCoord(obj.lng)}</button></div>
@@ -425,25 +419,19 @@ function PistePanel({ obj, onClose, onHover }) {
   );
 }
 
-function Stats({ route, busy, label = "de marche" }) {
+function TrackPanel({ onFollow, track, linked, route, load, hidden, onEye, onColor, onClose, onHover, onEdit, onReshape, onReverse, onPrint, onExport }) {
   return (
-    <div className={`stats ${busy ? "is-busy" : ""}`}>
-      <div><b>{fmtDur(route.duration)}</b><small>{label}</small></div><div><b>{fmtDist(route.distance)}</b><small>distance</small></div>
-      <div><b>↗ {nf.format(route.ascent)} m</b><small>montée</small></div><div><b>↘ {nf.format(route.descent)} m</b><small>descente</small></div>
-    </div>
-  );
-}
-function TrackPanel({ onFollow, track, linked, route, onColor, onClose, onHover, onEdit, onReshape, onReverse, onPrint, onExport }) {
-  return (
-    <Panel title={track.name} onClose={onClose} footer={<><button type="button" className="btn btn--main only-phone" onClick={onFollow}><I n="locate" s={18} />Suivre</button><button type="button" className="btn" onClick={onPrint}><I n="print" s={18} />Imprimer</button><button type="button" className="btn btn--end" onClick={onExport}><I n="download" s={18} />GPX</button></>}>
+    <Panel title={track.name} onClose={onClose} tools={<EyeButton hidden={hidden} name={track.name} onClick={onEye} />} footer={<><button type="button" className="btn btn--main only-phone" onClick={onFollow}><I n="locate" s={18} />Suivre</button><button type="button" className="btn" onClick={onPrint}><I n="print" s={18} />Imprimer</button><button type="button" className="btn btn--end" onClick={onExport}><I n="download" s={18} />GPX</button></>}>
       <Stats route={track.time ? { ...route, distance: track.distance, duration: track.time } : route} label={track.time ? "durée" : undefined} />
       <ElevationProfile color={traceColors(track.color).ink} profile={route.profile} onHover={(i) => onHover(i == null ? null : route.coordinates[i])} />
+      <TraceFacts route={route} load={load} />
+      {hidden && <p className="hint">Masqué sur la carte dès que vous fermez cette fiche.</p>}
       <Swatches value={track.color} onPick={onColor} />
-      <button type="button" className="btn btn--soft btn--wide" onClick={onReshape}><I n="route" s={18} />Modifier le tracé</button>
-      <div className="actions">
+      <button type="button" className="btn btn--soft btn--wide" onClick={onReshape}><I n="route" s={18} />{track.id === "route" ? "Modifier l'itinéraire" : "Modifier le tracé"}</button>
+      {onEdit && <div className="actions">
         <button type="button" className="btn btn--soft" onClick={onEdit}><I n="edit" s={18} />Nom et dossier</button>
         <button type="button" className="btn btn--soft" onClick={onReverse}><I n="swap" s={18} />Inverser le sens</button>
-      </div>
+      </div>}
       {linked}
     </Panel>
   );
@@ -459,7 +447,6 @@ function RoutePanel({ onFollow, edit, onSaveEdit, onCancelEdit, history, onFocus
   const kinds = route?.kinds?.map((m, i) => [WAY_KINDS[i], Math.round((m / route.distance) * 100)]).filter((k) => k[1] >= 3).sort((a, b) => b[1] - a[1]);
   return (
     <Panel title={edit ? "Modifier le tracé" : "Itinéraire"} onClose={onClose} tools={(history.canUndo || history.canRedo) && <><button type="button" className="ib" disabled={!history.canUndo} onClick={history.undo} aria-label="Annuler la dernière modification" title="Annuler (Ctrl+Z)"><I n="undo" /></button><button type="button" className="ib" disabled={!history.canRedo} onClick={history.redo} aria-label="Rétablir" title="Rétablir (Ctrl+Y)"><I n="redo" /></button></>} footer={edit ? <><button type="button" className="btn" onClick={onCancelEdit}>Annuler</button><button type="button" className="btn btn--main" disabled={!route || status === "loading"} onClick={onSaveEdit}><I n="check" s={18} />Enregistrer</button></> : route && <><button type="button" className="btn only-phone" onClick={onSaveTrack}><I n="star" s={18} />Enregistrer</button><button type="button" className="btn btn--main only-phone" onClick={onFollow}><I n="locate" s={18} />Suivre</button></>}>
-      <Ghost drag={drag} />
       {edit && <p className="hint">« {edit.name} »</p>}
 
       {n === 0 && <div className="empty"><b>Touchez la carte pour poser le départ</b>Ajoutez ensuite les étapes une à une. Le tracé suit les sentiers et les pistes.</div>}
@@ -480,7 +467,7 @@ function RoutePanel({ onFollow, edit, onSaveEdit, onCancelEdit, history, onFocus
         <>
           <ol className="stops">
             {waypoints.map((w, i) => (
-              <li key={w.id} data-drop={`stop:${i}`} {...dragProps({ type: "stop", i, label: label(w, i) })} className={drag?.over === `stop:${i}` ? "is-over" : drag?.item.i === i ? "is-drag" : ""}>
+              <li key={w.id} data-drop={`stop:${i}`} {...dragProps({ type: "stop", i, label: label(w, i) })} style={slide(drag, i, n)} className={drag?.item.i === i ? "is-held" : ""}>
                 <Grip />
                 <span className={`stop ${names[i].kind}`}>{names[i].n}</span>
                 <button type="button" className="row__main stop__name" onClick={() => onFocusStop(w)}><b>{label(w, i)}</b><small>{route?.cuts?.[i] != null && route.cuts.length === n + (loop ? 1 : 0) ? `km ${(route.profile[route.cuts[i]].d / 1000).toFixed(1).replace(".", ",")}` : `${fmtCoord(w.lat)}, ${fmtCoord(w.lng)}`}</small></button>
@@ -660,6 +647,7 @@ function LayersPanel({ opts, setOpts, onClose }) {
    APPLICATION
 ═══════════════════════════════════════════════════════════════ */
 const NAV = [["search", "search", "Chercher", "wide"], ["route", "route", "Itinéraire"], ["outing", "outing", "Sortie", "phone"], ["places", "star", "Mes lieux"], ["maps", "download", "Cartes"], ["print", "print", "Imprimer", "wide"]];
+const safe = (t) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const POINT_KINDS = new Set(["point", "result", "house"]);
 
 export default function App() {
@@ -738,14 +726,31 @@ export default function App() {
   const [spots, setSpots] = useState(() => { const s = load("spots", []); return Array.isArray(s) ? s : []; });
   useEffect(() => save("spots", spots), [spots]);
   const [tracks, setTracks] = useState(() => { const t = load("tracks", []); return Array.isArray(t) ? t : []; });
+  const [guideId, setGuideId] = useState(() => load("guide", null)); // tracé suivi pendant la sortie
+  useEffect(() => save("guide", guideId), [guideId]);
+  const [routeHidden, setRouteHidden] = useState(false); // itinéraire en cours masqué depuis « Mes lieux »
   const hiddenFolders = useMemo(() => new Set(folders.filter((f) => f.hidden).map((f) => f.id)), [folders]);
   const folderOf = useCallback((x) => (folders.some((f) => f.id === x.folder) ? x.folder : folders[0].id), [folders]);
+  const isShown = useCallback((x) => !x.hidden && !hiddenFolders.has(folderOf(x)), [hiddenFolders, folderOf]);
+  /** Œil d'un lieu ou d'un tracé. Dans un dossier masqué, montrer un élément rouvre le dossier et laisse les autres masqués. */
+  const toggleShown = (x) => {
+    if (x.id === "route") { setRouteHidden((v) => !v); return; }
+    const on = !isShown(x);
+    const id = folderOf(x);
+    const rest = on && hiddenFolders.has(id);
+    const next = (l) => l.map((y) => (y.id === x.id ? { ...y, hidden: !on } : rest && folderOf(y) === id && !y.hidden ? { ...y, hidden: true } : y));
+    setSpots(next); setTracks(next);
+    if (rest) setFolders((l) => l.map((f) => (f.id === id ? { ...f, hidden: false } : f)));
+  };
   const openTrack = obj?.kind === "track" && obj.id !== editTrack?.id ? tracks.find((t) => t.id === obj.id) : null;
   const trackRoute = useMemo(() => (openTrack ? buildRoute(openTrack.coords) : null), [openTrack]);
   useEffect(() => { try { localStorage.setItem("trailplanner.tracks", JSON.stringify(tracks)); } catch { notify("Espace du navigateur plein : ce tracé ne sera pas conservé. Exportez-le en GPX."); } }, [tracks, notify]);
-  useEffect(() => setData("tracks", fc(tracks.filter((t) => !hiddenFolders.has(folderOf(t)) && t.id !== openTrack?.id && t.id !== editTrack?.id).map((t) => line(t.coords, { ...traceColors(t.color), id: t.id })))), [tracks, hiddenFolders, folderOf, openTrack, editTrack, setData]);
+  useEffect(() => setData("tracks", fc(tracks.filter((t) => (isShown(t) || t.id === guideId) && t.id !== openTrack?.id && t.id !== editTrack?.id).map((t) => line(t.coords, { ...traceColors(t.color), id: t.id })))), [tracks, isShown, guideId, openTrack, editTrack, setData]);
   /* Lieux associés : une copie du lieu est gardée avec le tracé ; mes lieux restent liés à l'original */
   const [routePlaces, setRoutePlaces] = useState([]);
+  const openRoute = !!route && obj?.kind === "track" && (obj.id === "route" || obj.id === editTrack?.id);
+  const hideRoute = routeHidden && !openRoute && panel !== "route" && guideId !== "route";
+  useEffect(() => { if (!waypoints.length) setRouteHidden(false); }, [waypoints.length]);
   const live = useCallback((list) => (list ?? []).map((p) => { const o = p.spotId && spots.find((x) => x.id === p.spotId); return o ? { ...p, name: o.name, kind: o.kind, lng: o.lng, lat: o.lat, note: o.note } : p; }), [spots]);
   const refOf = (o) => { const sp = o.spot ?? (o.kind && !o.subclass ? o : null); return { id: crypto.randomUUID(), name: o.name ?? "", lng: o.lng, lat: o.lat, ...(sp ? { spotId: sp.id, kind: sp.kind } : { class: o.class, subclass: o.subclass, fid: o.fid ?? null, ele: o.ele ?? null, ...(o.tags ? { tags: o.tags } : {}) }) }; };
   const setTrackPlaces = useCallback((id, places) => setTracks((l) => l.map((t) => (t.id === id ? { ...t, places } : t))), []);
@@ -905,6 +910,7 @@ export default function App() {
     putUnder(adding, refOf({ spot: sp, ...sp }));
   };
   const pickAt = useCallback((pt, linesToo = true) => {
+    const touch = window.matchMedia("(pointer: coarse)").matches;
     const map = mapRef.current;
     const ask = (layers, r) => { const l = layers.filter((x) => map.getLayer(x)); return l.length ? map.queryRenderedFeatures([[pt.x - r, pt.y - r], [pt.x + r, pt.y + r]], { layers: l }) : []; };
     const f = ask(["results-dot", "linked-dot", ...POI_LAYERS], 9)[0];
@@ -929,8 +935,8 @@ export default function App() {
       }
       return best;
     };
-    const tr = near(ask(["tracks-line"], 8));
-    if (tr) return { kind: "track", id: tr.f.properties.id };
+    const tr = near(ask(["tracks-line", "route-line"], touch ? 14 : 8));
+    if (tr) return { kind: "track", id: tr.f.properties.id ?? "route" };
     const piste = near(ask(["piste-hit"], 6));
     const way = near(ask(WAY_LAYERS, 7).filter((x) => x.properties.brunnel !== "tunnel"));
     const lift = near(ask(LIFT_LAYERS, 8));
@@ -1046,7 +1052,7 @@ export default function App() {
   }, []);
   /* — Tracé modifiable à la main : on tire la ligne ou un point, le chemin se recalcule sous le doigt — */
   const now = useRef({});
-  now.current = { waypoints, loop, route, engine, color: editTrack?.color ?? routeColor, spots };
+  now.current = { waypoints, loop, route, engine, color: editTrack?.color ?? routeColor, spots, isShown };
   const holding = useRef(null); // geste en cours
   const menuOpen = useRef(false);
   const redraw = useCallback(() => { const { route: r, color } = now.current; setData("route", r ? line(r.coordinates, traceColors(color)) : EMPTY); setData("km", r ? kmFeatures(r.coordinates, color) : EMPTY); }, [setData]);
@@ -1066,7 +1072,7 @@ export default function App() {
   const placeUnder = useCallback((p) => {
     const map = mapRef.current;
     const pt = map.project([p.lng, p.lat]);
-    const sp = now.current.spots.find((x) => { const q = map.project([x.lng, x.lat]); return Math.hypot(q.x - pt.x, q.y - pt.y) < 15; });
+    const sp = now.current.spots.filter(now.current.isShown).find((x) => { const q = map.project([x.lng, x.lat]); return Math.hypot(q.x - pt.x, q.y - pt.y) < 15; });
     const hit = sp ?? pickAt(pt, false);
     return hit?.name ? { lng: hit.lng, lat: hit.lat, name: hit.name } : null;
   }, [pickAt]);
@@ -1165,7 +1171,7 @@ export default function App() {
     if (!ready) return;
     const names = stopLabels(waypoints, loop);
     let live = null;
-    syncMarkers("w:", waypoints.map((w, i) => {
+    syncMarkers("w:", (hideRoute ? [] : waypoints).map((w, i) => {
       const { kind, n, label } = names[i];
       const flag = kind === "is-end";
       return {
@@ -1182,7 +1188,7 @@ export default function App() {
         onClick: () => setStopMenu((id) => (id === w.id ? null : w.id)),
       };
     }));
-  }, [ready, waypoints, loop, syncMarkers, startEditing, placeUnder]);
+  }, [ready, waypoints, loop, hideRoute, syncMarkers, startEditing, placeUnder]);
   useEffect(() => { setStopMenu(null); }, [waypoints, mode]);
   useEffect(() => { // choix proposés pour un point : partir d'ici, arriver ici, retirer
     const i = waypoints.findIndex((w) => w.id === stopMenu);
@@ -1207,22 +1213,22 @@ export default function App() {
   }, [ready, stopMenu, waypoints, loop]);
   useEffect(() => {
     if (!ready) return;
-    syncMarkers("s:", spots.filter((s) => !hiddenFolders.has(folderOf(s)) || s.id === editing).map((s) => ({
-      ...s, className: `spot ${obj?.spot?.id === s.id || editing === s.id ? "is-selected" : ""}`, title: s.name, style: `background:${spotKind(s.kind).color}`, html: glyphSvg(spotKind(s.kind).glyph),
+    syncMarkers("s:", spots.filter((s) => isShown(s) || s.id === editing || s.id === obj?.spot?.id).map((s) => ({
+      ...s, title: s.name, ...(obj?.spot?.id === s.id || editing === s.id
+        ? { className: "ping ping--mine", anchor: "bottom", offset: [0, 2], style: `--pin:${spotKind(s.kind).color}`, html: `${pinSvg}<span class="ping__in">${glyphSvg(spotKind(s.kind).glyph)}</span>${s.name ? `<span class="ping__name">${safe(s.name)}</span>` : ""}` }
+        : { className: "spot", style: `background:${spotKind(s.kind).color}`, html: glyphSvg(spotKind(s.kind).glyph) }),
       onMove: (p) => setSpots((l) => l.map((x) => (x.id === s.id ? { ...x, lng: p.lng, lat: p.lat } : x))),
       onClick: () => { if (modeRef.current === "add") addHere.current({ spot: s, ...s }); else if (modeRef.current === "route") addPoint(s); else setObj({ name: s.name, class: "spot", subclass: "spot", lng: s.lng, lat: s.lat, spot: s }); },
     })));
-  }, [ready, spots, hiddenFolders, folderOf, editing, obj, syncMarkers, addPoint]);
-  /* Lieu choisi : son pictogramme grossit ; une épingle seulement pour un point libre */
+  }, [ready, spots, isShown, editing, obj, syncMarkers, addPoint]);
+  /* Lieu choisi : une épingle dont la pointe touche l'endroit exact, avec le pictogramme du lieu */
   useEffect(() => {
     if (!ready) return;
     const place = obj && !obj.kind && !obj.spot ? obj : null;
-    const free = place && POINT_KINDS.has(place.subclass);
-    const icon = place && !free ? iconFor(place) : null;
-    const safe = (t) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const icon = place && !POINT_KINDS.has(place.subclass) ? iconFor(place) : null;
     syncMarkers("o:", place ? [{
-      id: "o", lng: place.lng, lat: place.lat, className: `seal ${icon ? "" : "seal--pin"}`, anchor: icon ? "center" : "bottom",
-      html: `<span class="seal__disc">${icon ? symbolSvg(icon) : "<i></i>"}</span>${place.name ? `<span class="seal__name">${safe(place.name)}</span>` : ""}`,
+      id: "o", lng: place.lng, lat: place.lat, className: `ping ${icon ? "" : "ping--free"}`, anchor: "bottom", offset: [0, 2],
+      html: `${pinSvg}<span class="ping__in">${icon ? symbolSvg(icon) : "<i></i>"}</span>${place.name ? `<span class="ping__name">${safe(place.name)}</span>` : ""}`,
     }] : []);
     setData("highlight", obj?.kind === "way" || obj?.kind === "piste" ? (obj.coords ? line(obj.coords) : EMPTY) : EMPTY);
   }, [ready, obj, syncMarkers, setData]);
@@ -1230,12 +1236,12 @@ export default function App() {
   const hoverAt = useCallback((c) => syncMarkers("h:", c ? [{ id: "h", lng: c[0], lat: c[1], className: "hoverdot" }] : []), [syncMarkers]);
 
   /* Lieux associés au tracé affiché (mes lieux ont déjà leur repère, sauf dossier masqué) */
-  const shownPlaces = live([...(route ? routePlaces : []), ...tracks.filter((t) => t === openTrack || !hiddenFolders.has(folderOf(t))).flatMap((t) => t.places ?? [])]).filter((p, i, l) => l.findIndex((x) => sameRef(x, p)) === i);
+  const shownPlaces = live([...(route && !hideRoute ? routePlaces : []), ...tracks.filter((t) => t === openTrack || isShown(t)).flatMap((t) => t.places ?? [])]).filter((p, i, l) => l.findIndex((x) => sameRef(x, p)) === i);
   const linkedKey = JSON.stringify(shownPlaces.map((p) => [p.id, p.lng, p.lat, p.name, p.kind]));
   useEffect(() => {
-    const seen = new Set(spots.filter((x) => !hiddenFolders.has(folderOf(x))).map((x) => x.id));
+    const seen = new Set(spots.filter(isShown).map((x) => x.id));
     setData("linked", fc(shownPlaces.filter((p) => !p.spotId || !seen.has(p.spotId)).map((p) => point(p.lng, p.lat, { name: p.name || kindLabel(p), class: p.class ?? "", subclass: p.subclass ?? "", fid: p.fid ?? null, icon: (!p.kind && iconFor(p)) || "", ...(p.tags ? { tags: JSON.stringify(p.tags) } : {}) }))));
-  }, [linkedKey, hiddenFolders, setData]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [linkedKey, spots, isShown, setData]); // eslint-disable-line react-hooks/exhaustive-deps
   const suggestPlaces = useCallback(async (coords) => {
     const z = bboxOf(coords);
     const b = [z.west - 0.005, z.south - 0.005, z.east + 0.005, z.north + 0.005];
@@ -1252,10 +1258,11 @@ export default function App() {
   const openRef = (p) => { const o = p.spotId && spots.find((x) => x.id === p.spotId); flyTo(p.lng, p.lat, 14.5); setObj(o ? { name: o.name, class: "spot", subclass: "spot", lng: o.lng, lat: o.lat, spot: o } : { ...p, id: undefined, kind: undefined, class: p.class ?? "spot", subclass: p.subclass ?? "result", layer: "poi" }); };
   const placeWpt = (p) => ({ lat: p.lat, lng: p.lng, name: p.name || kindLabel(p), desc: p.note ?? "", sym: p.kind ? spotKind(p.kind).gpx : GPX_SYM[/water|spring|fountain/.test(p.subclass) ? "water" : /camp/.test(p.subclass) ? "bivouac" : /hut|shelter/.test(p.subclass) ? "refuge" : "viewpoint"], type: p.kind ? spotKind(p.kind).label : kindLabel(p) });
 
+  const loadGrades = useCallback((b) => ensureExtras(b, ["s"]), [ensureExtras]);
   /* Le tracé affiché en grand : celui qu'on ouvre, sinon l'itinéraire en cours */
-  const shown = trackRoute ?? route;
+  const shown = trackRoute ?? (hideRoute ? null : route);
   const shownColor = openTrack ? openTrack.color : editTrack?.color ?? routeColor;
-  useEffect(() => { setData("route", shown ? line(shown.coordinates, traceColors(shownColor)) : EMPTY); setData("km", shown ? kmFeatures(shown.coordinates, shownColor) : EMPTY); }, [shown, shownColor, setData]);
+  useEffect(() => { setData("route", shown ? line(shown.coordinates, { ...traceColors(shownColor), id: openTrack?.id ?? "route" }) : EMPTY); setData("km", shown ? kmFeatures(shown.coordinates, shownColor) : EMPTY); }, [shown, shownColor, openTrack?.id, setData]);
   useEffect(() => { // lit d'avance les chemins autour de la vue : le premier calcul est alors immédiat
     if (!ready || panel !== "route" || engine !== "local") return undefined;
     const map = mapRef.current;
@@ -1319,8 +1326,6 @@ export default function App() {
   /* — GPS : position, suivi de la carte, tracé suivi, sortie enregistrée — */
   const g = useGps((s) => ({ status: s.status, live: !!s.fix, rec: s.rec?.id, paused: s.rec?.paused, done: s.rec?.done })); // jamais la position : elle change chaque seconde
   const [follow, setFollow] = useState(0); // 0 libre, 1 carte centrée sur moi, 2 carte orientée dans le sens de marche
-  const [guideId, setGuideId] = useState(() => load("guide", null));
-  useEffect(() => save("guide", guideId), [guideId]);
   const offset = useCallback(() => { if (wide()) return [150, 0]; const h = document.querySelector(".panel")?.offsetHeight ?? 0; return [0, h ? 40 - (h + 80) / 2 + 20 : 0]; }, []);
   const locate = () => {
     haptic();
@@ -1531,10 +1536,10 @@ export default function App() {
       const title = printOpts.title.trim() || printPlan.name;
       const zoneRoute = printSource === "zone" && printOpts.traces;
       const hits = (coords) => { const b = bboxOf(coords); return b.west < z.east && b.east > z.west && b.south < z.north && b.north > z.south; };
-      const others = printOpts.traces ? tracks.filter((t) => !hiddenFolders.has(folderOf(t)) && t.id !== printSource && hits(t.coords)) : [];
+      const others = printOpts.traces ? tracks.filter((t) => isShown(t) && t.id !== printSource && hits(t.coords)) : [];
       const traces = [...others.map((t) => ({ coords: t.coords, color: t.color, label: t.name, places: t.places })), ...(zoneRoute && route && hits(route.coordinates) ? [{ coords: route.coordinates, color: shownColor, places: routePlaces }] : []),
         ...(printRoute ? [{ coords: printRoute.coordinates, color: printTrack.color, places: printSource === "route" ? routePlaces : tracks.find((t) => t.id === printSource)?.places }] : [])];
-      const mine = printOpts.traces ? spots.filter((s) => !hiddenFolders.has(folderOf(s))) : [];
+      const mine = printOpts.traces ? spots.filter(isShown) : [];
       const linked = live(traces.flatMap((t) => t.places ?? [])).filter((p, i, l) => !mine.some((x) => x.id === p.spotId) && l.findIndex((x) => sameRef(x, p)) === i);
       const SPOT_ICON = { bivouac: "campsite", water: "drinking-water", refuge: "alpine_hut", viewpoint: "viewpoint", parking: "parking" };
       const mark = (p, name) => point(p.lng, p.lat, { name, color: p.kind ? spotKind(p.kind).color : "#16161C", icon: (p.kind ? SPOT_ICON[p.kind] : iconFor(p)) ?? "" });
@@ -1576,25 +1581,27 @@ export default function App() {
             {id === "maps" && active && <em>{Math.floor((active.next / active.total) * 100)}%</em>}{id === "route" && waypoints.length > 0 && <em>{waypoints.length}</em>}</button>
         ))}
       </nav>
-      {obj?.kind === "track" ? openTrack && <TrackPanel onFollow={() => startFollow(openTrack.id)} track={openTrack} onColor={(color) => setTracks((l) => l.map((t) => (t.id === openTrack.id ? { ...t, color } : t)))} linked={<LinkedPlaces key={openTrack.id} adding={adding === openTrack.id} onAdding={() => setAdding(adding ? null : openTrack.id)} coords={openTrack.coords} places={live(openTrack.places)} onChange={(p) => setTrackPlaces(openTrack.id, p)} onOpen={openRef} suggest={suggestPlaces} />} route={trackRoute} onClose={closeObj} onHover={hoverAt} onEdit={() => { setObj(null); setPanel("places"); setEditing(openTrack.id); }}
+      {openRoute ? <TrackPanel key="route" load={loadGrades} hidden={routeHidden} onEye={() => setRouteHidden((v) => !v)} onFollow={() => startFollow("route")} track={{ id: "route", name: editTrack?.name ?? "Itinéraire en cours", color: shownColor }} route={route} onColor={(c) => (editTrack ? setEditTrack({ ...editTrack, color: c }) : setRouteColor(c))} onClose={closeObj} onHover={hoverAt} onReshape={() => { setObj(null); setPanel("route"); }} onPrint={() => openPrint("route")} onExport={exportRoute}
+        linked={<LinkedPlaces adding={adding === "route"} onAdding={() => setAdding(adding ? null : "route")} coords={route.coordinates} places={live(routePlaces)} onChange={setRoutePlaces} onOpen={openRef} suggest={suggestPlaces} />} />
+        : obj?.kind === "track" ? openTrack && <TrackPanel key={openTrack.id} load={loadGrades} hidden={!isShown(openTrack)} onEye={() => toggleShown(openTrack)} onFollow={() => startFollow(openTrack.id)} track={openTrack} onColor={(color) => setTracks((l) => l.map((t) => (t.id === openTrack.id ? { ...t, color } : t)))} linked={<LinkedPlaces key={openTrack.id} adding={adding === openTrack.id} onAdding={() => setAdding(adding ? null : openTrack.id)} coords={openTrack.coords} places={live(openTrack.places)} onChange={(p) => setTrackPlaces(openTrack.id, p)} onOpen={openRef} suggest={suggestPlaces} />} route={trackRoute} onClose={closeObj} onHover={hoverAt} onEdit={() => { setObj(null); setPanel("places"); setEditing(openTrack.id); }}
         onReshape={() => reshape(openTrack)}
         onReverse={() => setTracks((l) => l.map((t) => { if (t.id !== openTrack.id) return t; const flip = t.wps && (t.loop ? [t.wps[0], ...t.wps.slice(1).reverse()] : [...t.wps].reverse()); const end = t.coords.length - 1; // le repère des étapes suit
           return { ...t, times: undefined, coords: [...t.coords].reverse(), ascent: t.descent ?? trackRoute.descent, descent: t.ascent, wps: flip?.map(({ k, own, ...w }, i) => ({ ...w, ...(k == null ? {} : { k: i === 0 ? 0 : end - k }), ...((t.loop ? t.wps[(t.wps.length - 1 - i) % t.wps.length] : t.wps[t.wps.length - 2 - i])?.own ? { own: true } : {}) })) }; }))}
         onPrint={() => openPrint(openTrack.id)} onExport={() => exportTrack(openTrack)} />
         : obj?.kind === "piste" ? <PistePanel obj={obj} onClose={closeObj} onHover={hoverAt} />
         : obj?.kind === "way" ? <WayPanel obj={obj} onClose={closeObj} onHover={hoverAt} onGeometry={showWay} onVia={(o) => { addPoint(o); setObj(null); setPanel("route"); }} />
-        : obj ? <PlacePanel obj={obj} targets={[...(route ? [{ id: "route", name: "Itinéraire en cours", linked: routePlaces.some((p) => sameRef(p, refOf(obj))) }] : []), ...tracks.map((t) => ({ id: t.id, name: t.name, linked: (t.places ?? []).some((p) => sameRef(p, refOf(obj))) }))]} onLink={linkTo} onClose={closeObj} onFrom={routeFrom} onTo={routeTo} onSave={(o) => addSpot(o, guessKind(o))} onEditSpot={(id) => { setObj(null); setPanel("places"); setEditing(id); }} />
+        : obj ? <PlacePanel obj={obj} eye={(() => { const sp = obj.spot && spots.find((x) => x.id === obj.spot.id); return sp && <EyeButton hidden={!isShown(sp)} name={sp.name} onClick={() => toggleShown(sp)} />; })()} targets={[...(route ? [{ id: "route", name: "Itinéraire en cours", linked: routePlaces.some((p) => sameRef(p, refOf(obj))) }] : []), ...tracks.map((t) => ({ id: t.id, name: t.name, linked: (t.places ?? []).some((p) => sameRef(p, refOf(obj))) }))]} onLink={linkTo} onClose={closeObj} onFrom={routeFrom} onTo={routeTo} onSave={(o) => addSpot(o, guessKind(o))} onEditSpot={(id) => { setObj(null); setPanel("places"); setEditing(id); }} />
         : panel === "outing" ? <OutingPanel guide={guide} onStopGuide={() => setGuideId(null)} onFinish={finishOuting} onClose={closePanel} />
         : panel === "search" ? <SearchPanel memo={searchMemo} onUserMove={onUserMove} getView={getView} onPick={pickResult} onResults={searchResults} onClose={closePanel} />
         : panel === "route" ? <RoutePanel onFollow={() => startFollow("route")} edit={editTrack} onSaveEdit={saveEdit} onCancelEdit={cancelEdit} history={{ undo, redo, canUndo: hist.current.past.length > 0, canRedo: hist.current.future.length > 0 }} onFocusStop={(w) => { flyTo(w.lng, w.lat, 14.5); setStopMenu(w.id); }} color={shownColor} onColor={(c) => (editTrack ? setEditTrack({ ...editTrack, color: c }) : setRouteColor(c))} linked={route && <LinkedPlaces adding={adding === "route"} onAdding={() => setAdding(adding ? null : "route")} coords={route.coordinates} places={live(routePlaces)} onChange={setRoutePlaces} onOpen={openRef} suggest={suggestPlaces} />} onClear={() => setRoutePlaces([])} {...{ waypoints, setWaypoints, loop, setLoop, route, error: routeError, retry, engine, setEngine, orsKey, setOrsKey }} status={routeStatus} onHover={hoverAt} onSaveTrack={saveTrack} onExport={exportRoute} onPrint={() => openPrint("route")} onClose={closePanel} />
-        : panel === "places" ? <LibraryPanel {...{ spots, tracks, folders, setFolders, editing, setEditing, placing, setPlacing }} onCreateFolder={createFolder} center={mapRef.current?.getCenter().toArray() ?? [0, 0]}
+        : panel === "places" ? <LibraryPanel isShown={isShown} onEye={toggleShown} onHover={hoverAt} load={loadGrades} {...{ spots, tracks, folders, setFolders, editing, setEditing, placing, setPlacing }} onCreateFolder={createFolder} center={mapRef.current?.getCenter().toArray() ?? [0, 0]}
           onSaveSpot={(s) => { rememberFolder(s.folder); setSpots((l) => l.map((x) => (x.id === s.id ? { ...x, name: s.name, kind: s.kind, note: s.note, folder: s.folder } : x))); }}
           onDeleteSpot={(s) => { if (window.confirm(`Supprimer « ${s.name} » ?`)) { setSpots((l) => l.filter((x) => x.id !== s.id)); setEditing(null); } }}
           onSaveTrack={(t) => { rememberFolder(t.folder); setTracks((l) => l.map((x) => (x.id === t.id ? { ...x, name: t.name, color: t.color, folder: t.folder } : x))); }}
           onDeleteTrack={(t) => { if (window.confirm(`Supprimer le tracé « ${t.name} » ?`)) { setTracks((l) => l.filter((x) => x.id !== t.id)); setEditing(null); } }}
-          onFocus={(s) => { flyTo(s.lng, s.lat, 14.5); setObj({ name: s.name, class: "spot", subclass: "spot", lng: s.lng, lat: s.lat, spot: s }); }} onOpenTrack={(t) => { setAdding(null); if (t.id === "route") { setPanel("route"); return; } fit(t.coords); setObj({ kind: "track", id: t.id }); }}
+          onFocus={(s) => { flyTo(s.lng, s.lat, 14.5); setObj({ name: s.name, class: "spot", subclass: "spot", lng: s.lng, lat: s.lat, spot: s }); }} onOpenTrack={(t) => { setAdding(null); fit(t.coords); setObj({ kind: "track", id: t.id }); }}
           onExportFolder={exportFolder} onDeleteFolder={deleteFolder} onImport={importGpx} live={live} adding={adding} setAdding={setAdding} opened={opened} setOpened={setOpened} onMove={moveItem} onOpenRef={openRef} suggest={suggestPlaces}
-          onPlaces={(id, p) => changePlaces(id, () => p)} onShowTrack={(t) => fit(t.coords)} onReshape={reshape} editingTrack={editTrack?.id} current={route ? { id: "route", name: editTrack ? `${editTrack.name} (en modification)` : "Itinéraire en cours", color: shownColor, coords: route.coordinates, distance: route.distance, ascent: route.ascent, places: routePlaces } : null} onFit={() => fit([...spots.map((s) => [s.lng, s.lat]), ...tracks.flatMap((t) => t.coords)])} onClose={closePanel} />
+          onPlaces={(id, p) => changePlaces(id, () => p)} onShowTrack={(t) => fit(t.coords)} onReshape={reshape} editingTrack={editTrack?.id} current={route ? { id: "route", hidden: routeHidden, name: editTrack ? `${editTrack.name} (en modification)` : "Itinéraire en cours", color: shownColor, coords: route.coordinates, distance: route.distance, ascent: route.ascent, places: routePlaces } : null} onFit={() => { const on = [spots.filter(isShown), tracks.filter(isShown)]; const [a, b] = on[0].length || on[1].length ? on : [spots, tracks]; fit([...a.map((s) => [s.lng, s.lat]), ...b.flatMap((t) => t.coords)]); }} onClose={closePanel} />
         : panel === "maps" ? <MapsPanel onPrint={() => setPanel("print")} here={here} zone={offZone} drawing={draw === "offline"} onDraw={() => setDraw(draw ? null : "offline")} onUseZone={(u) => { offline.start(u); setOffZone(null); }}
           onFocus={(r) => { setFocusRegion(r); const [w, s, e, n] = boundsOf(r); fit([[w, s], [e, n]], 12); }} onClose={closePanel} />
         : panel === "print" ? <PrintPanel onArea={(z, keep) => { setPrintArea(z, keep); showArea(z); }} onRefit={() => { setPrintArea(null); fit(printRoute.coordinates); }} trackOut={!!printPlan?.framed && printRoute.coordinates.some(([x, y]) => x < printPlan.zone.west || x > printPlan.zone.east || y < printPlan.zone.south || y > printPlan.zone.north)} source={printTrack || printSource === "zone" ? printSource : "none"} setSource={(s) => { setPrintSource(s); setPrintOpts((o) => ({ ...o, title: "" })); }} zone={printZone} drawing={draw === "print"} onDraw={() => setDraw(draw ? null : "print")} onUseView={viewZone} route={route} tracks={tracks}

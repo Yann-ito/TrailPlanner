@@ -299,8 +299,8 @@ export function vectorLayers(themeId, { contours, hillshade, pistes, relief3d, b
 
   /* Remontées, ligne électrique */
   // En 3D, le câble est dessiné à part (map3d.js) : il ne reste au sol qu'une ombre légère
-  line("aerialway", "transportation", cls("aerialway"), { "line-color": T.aerialway, "line-width": byZoom([12, 0.9], [16, 1.6]), "line-opacity": relief3d ? 0.18 : 1 }, { minzoom: 11 });
-  line("aerialway-tick", "transportation", cls("aerialway"), { "line-color": T.aerialway, "line-width": byZoom([13, 4], [16, 7]), "line-dasharray": [0.25, 3.5], "line-opacity": relief3d ? 0 : 1 }, { minzoom: 12 });
+  line("aerialway", "transportation", cls("aerialway"), { "line-color": T.aerialway, "line-width": byZoom([12, 0.9], [16, 1.6]), "line-opacity": relief3d ? ["step", ["zoom"], 1, 13, 0.18] : 1 }, { minzoom: 11 });
+  line("aerialway-tick", "transportation", cls("aerialway"), { "line-color": T.aerialway, "line-width": byZoom([13, 4], [16, 7]), "line-dasharray": [0.25, 3.5] }, { minzoom: 12, ...(relief3d ? { maxzoom: 13 } : {}) });
   line("ferry", "transportation", cls("ferry"), { "line-color": OM.ferry, "line-width": 1.2, "line-dasharray": [4, 3] });
   L.push({ id: "power", type: "line", source: "extra", filter: ["==", ["get", "kind"], "power"], paint: { "line-color": T.rail, "line-width": 1, "line-dasharray": [8, 1.5], "line-opacity": 0.85 } });
 
@@ -398,7 +398,7 @@ export const RASTER_BASES = {
   topo: { tiles: ["a", "b", "c"].map((s) => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`), maxzoom: 17, attribution: '&copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' },
   sat: { tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], maxzoom: 18, attribution: "Imagery &copy; Esri" },
 };
-const VECTOR_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://openmaptiles.org">OpenMapTiles</a> · <a href="https://openfreemap.org">OpenFreeMap</a> · style <a href="https://organicmaps.app">Organic Maps</a>';
+const VECTOR_ATTR = '&copy; <a target="_blank" rel="noreferrer" href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a target="_blank" rel="noreferrer" href="https://openmaptiles.org">OpenMapTiles</a> · <a target="_blank" rel="noreferrer" href="https://openfreemap.org">OpenFreeMap</a> · style <a target="_blank" rel="noreferrer" href="https://organicmaps.app">Organic Maps</a>';
 
 /** Style complet pour un fond et des options donnés */
 export function buildStyle({ base, contours, hillshade, waymarked, relief3d, pistes, buildings3d, flying, services, relief }) {

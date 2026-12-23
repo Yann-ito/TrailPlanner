@@ -28,6 +28,11 @@ export const I = ({ n, s = 22 }) => <svg width={s} height={s} viewBox="0 0 24 24
 export const Sym = ({ n, s = 26 }) => <span className="sym" style={{ width: s, height: s }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: symbolSvg(n) }} />;
 export const SpotBadge = ({ kind, s = 30 }) => <span className="badge" style={{ width: s, height: s, background: spotKind(kind).color }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: glyphSvg(spotKind(kind).glyph) }} />;
 
+/** Œil ouvert / fermé : affiché ou masqué sur la carte */
+export const EyeButton = ({ hidden, name, onClick }) => <button type="button" className={`ib ib--eye ${hidden ? "is-off" : ""}`} aria-pressed={!hidden} title={hidden ? "Afficher sur la carte" : "Masquer sur la carte"} aria-label={`${hidden ? "Afficher" : "Masquer"} ${name}`} onClick={onClick}><I n={hidden ? "eyeoff" : "eye"} s={20} /></button>;
+/** Épingle : la pointe est au milieu du bord bas, sur l'endroit exact */
+export const pinSvg = '<svg class="ping__pin" width="40" height="54" viewBox="0 0 40 54" aria-hidden="true"><ellipse cx="20" cy="51.500" rx="6" ry="2.200" fill="#0c2218" opacity=".28"/><path d="M20 52C18.600 45.500 15.500 41.500 10.800 37A18.300 18.300 0 1 1 29.200 37C24.500 41.500 21.400 45.500 20 52Z" fill="var(--pin)" stroke="#fff" stroke-width="1.600" stroke-linejoin="round"/></svg>';
+
 /** Rose des vents : secteurs favorables au décollage ou à l'atterrissage */
 const WINDS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
 export function WindRose({ value, s = 92 }) {

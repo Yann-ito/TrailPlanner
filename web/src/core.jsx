@@ -1,6 +1,6 @@
 /* Utilitaires, itinéraires, GPX, fiches des lieux — partagés par toute l'app */
 import { native } from "./native.js";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
 export const ROUTE_COLOR = "#D6007A"; // teinte absente de la carte : ni forêt, ni route, ni eau
 export const ORS_URL = "https://api.openrouteservice.org/v2/directions/foot-hiking/geojson";
@@ -368,6 +368,10 @@ export function ElevationProfile({ profile, onHover, color = ROUTE_COLOR }) {
   const iw = W - PROFILE.l - PROFILE.r;
   const ih = H - PROFILE.t - PROFILE.b;
   const [idx, setIdx] = useState(null);
+  const last = useRef(null);
+  const hover = useRef(onHover);
+  hover.current = onHover;
+  useEffect(() => { last.current = null; setIdx(null); return () => hover.current(null); }, [profile]);
 
   const model = useMemo(() => {
     if (!profile?.length) return null;
@@ -388,11 +392,19 @@ export function ElevationProfile({ profile, onHover, color = ROUTE_COLOR }) {
     return { total, min, max, x, y, line, area };
   }, [profile, iw, ih]);
 
+  // Un geste parti à l'horizontale reste sur le profil, même si le doigt dévie ensuite
+  const box = useCallback((el) => {
+    if (!el) return;
+    let from = null; let lock = null;
+    el.addEventListener("touchstart", (e) => { from = e.touches[0]; lock = null; }, { passive: true });
+    el.addEventListener("touchmove", (e) => { const t = e.touches[0]; if (lock == null) { const x = Math.abs(t.clientX - from.clientX); const y = Math.abs(t.clientY - from.clientY); if (x + y < 4) return; lock = x >= y; } if (lock && e.cancelable) e.preventDefault(); }, { passive: false });
+  }, []);
+
   if (!model) return null;
 
-  const handleMove = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const sx = ((e.clientX - r.left) / r.width) * W;
+  const readAt = (el, clientX) => {
+    const r = el.getBoundingClientRect();
+    const sx = ((clientX - r.left) / r.width) * W;
     const d = Math.min(Math.max((sx - PROFILE.l) / iw, 0), 1) * model.total;
     let lo = 0;
     let hi = profile.length - 1;
@@ -400,19 +412,26 @@ export function ElevationProfile({ profile, onHover, color = ROUTE_COLOR }) {
       const m = (lo + hi) >> 1;
       if (profile[m].d < d) lo = m + 1; else hi = m;
     }
+    if (lo === last.current) return;
+    last.current = lo;
     setIdx(lo);
     onHover(lo);
   };
-  const handleLeave = () => { setIdx(null); onHover(null); };
+  // Au doigt : glisser à l'horizontale lit le profil, à la verticale fait défiler la feuille. La dernière lecture reste affichée.
+  const down = (e) => { if (e.pointerType !== "mouse") { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* geste déjà terminé */ } } readAt(e.currentTarget, e.clientX); };
+  const move = (e) => { if (e.pointerType === "mouse" || e.buttons || e.pressure > 0) readAt(e.currentTarget, e.clientX); };
+  const leave = (e) => { if (e.pointerType === "mouse") { last.current = null; setIdx(null); onHover(null); } };
   const hp = idx != null ? profile[idx] : null;
+  let slope = 0;
+  if (hp) { let a = idx; let b = idx; while (a > 0 && hp.d - profile[a].d < 40) a--; while (b < profile.length - 1 && profile[b].d - hp.d < 40) b++; const d = profile[b].d - profile[a].d; slope = d ? Math.round(((profile[b].ele - profile[a].ele) / d) * 100) : 0; }
   const mono = "IBM Plex Mono, monospace";
 
   return (
-    <div className="tp-profile">
+    <div className="tp-profile" ref={box}>
       <div className="tp-profile__readout">
-        {hp ? `${fmtDist(hp.d)} · ${nf.format(hp.ele)} m` : (window.matchMedia("(pointer: coarse)").matches ? "Touchez le profil" : "Survolez le profil")}
+        {hp ? `${fmtDist(hp.d)} · ${nf.format(Math.round(hp.ele))} m · pente ${slope} %` : (window.matchMedia("(pointer: coarse)").matches ? "Glissez le doigt sur le profil" : "Survolez le profil")}
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} onMouseMove={handleMove} onMouseLeave={handleLeave} role="img" aria-label="Profil altimétrique">
+      <svg viewBox={`0 0 ${W} ${H}`} onPointerDown={down} onPointerMove={move} onPointerLeave={leave} role="img" aria-label="Profil altimétrique">
         <defs>
           <linearGradient id="tp-profile-fill" x1="0" x2="0" y1="0" y2="1">
             <stop offset="0" stopColor={color} stopOpacity=".3" />

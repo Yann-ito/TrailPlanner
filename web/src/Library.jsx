@@ -1,8 +1,9 @@
 /* Mes lieux et mes tracés, rangés dans des dossiers */
 import { useMemo, useRef, useState } from "react";
 import { SPOT_KINDS, spotKind, nf, fmtDist, haversine } from "./core.jsx";
-import { I, Panel, SpotBadge, KindGrid } from "./ui.jsx";
+import { I, Panel, SpotBadge, KindGrid, EyeButton } from "./ui.jsx";
 import { traceColors } from "./omStyle.js";
+import { TraceCard } from "./Trace.jsx";
 import { LinkedPlaces, Swatch, Grip, Ghost, useDrag } from "./Linked.jsx";
 
 export const COLORS = ["#D6007A", "#7A12E0", "#E3141E", "#0B3BFF", "#16161C", "#FF4D00", "#00857A", "#0A7A1E", "#FFE000", "#7A3510"];
@@ -65,7 +66,7 @@ function FolderForm({ folder, first, last, only, onSave, onMove, onDelete }) {
   );
 }
 
-export function LibraryPanel({ spots, tracks, folders, setFolders, onCreateFolder, editing, setEditing, placing, setPlacing, center, onSaveSpot, onDeleteSpot, onSaveTrack, onDeleteTrack, onFocus, onOpenTrack, onExportFolder, onDeleteFolder, onImport, onFit, onClose, current, live, adding, setAdding, onPlaces, onMove, onOpenRef, suggest, onShowTrack, onReshape, editingTrack, opened, setOpened }) {
+export function LibraryPanel({ spots, tracks, folders, setFolders, onCreateFolder, editing, setEditing, placing, setPlacing, center, onSaveSpot, onDeleteSpot, onSaveTrack, onDeleteTrack, onFocus, onOpenTrack, onExportFolder, onDeleteFolder, onImport, onFit, onClose, current, live, adding, setAdding, onPlaces, onMove, onOpenRef, suggest, onShowTrack, onReshape, editingTrack, opened, setOpened, isShown, onEye, onHover, load }) {
   const file = useRef(null);
   const [closed, setClosed] = useState(() => new Set());
   const [sort, setSort] = useState("recent");
@@ -108,7 +109,7 @@ export function LibraryPanel({ spots, tracks, folders, setFolders, onCreateFolde
     const places = live(t.places);
     const ref = (p) => ({ type: "ref", ref: p, from: t.id, label: p.name || "Lieu" });
     return (
-      <li key={t.id} data-drop={`track:${t.id}`} className={`trk ${on ? "is-open" : ""} ${drag?.over === `track:${t.id}` ? "is-over" : ""}`}>
+      <li key={t.id} data-drop={`track:${t.id}`} className={`trk ${on ? "is-open" : ""} ${(t.id === "route" ? t.hidden : !isShown(t)) ? "is-off" : ""} ${drag?.over === `track:${t.id}` ? "is-over" : ""}`}>
         <div className="with-end" {...(t.id === "route" ? {} : dragProps({ type: "track", id: t.id, label: t.name }))}>
           {t.id !== "route" && <Grip />}
           <button type="button" className="row" aria-expanded={on} onClick={() => { toggle(t.id); if (!on) onShowTrack(t); }}>
@@ -117,13 +118,15 @@ export function LibraryPanel({ spots, tracks, folders, setFolders, onCreateFolde
             {sort === "near" && t.id !== "route" && <span className="row__end">{fmtDist(haversine(center, where(t)))}</span>}
             <span className={`turn ${on ? "is-on" : ""}`}><I n="chevron" s={18} /></span>
           </button>
+          <EyeButton hidden={t.id === "route" ? t.hidden : !isShown(t)} name={t.name} onClick={() => onEye(t)} />
           {t.id !== "route" && <button type="button" className="ib" aria-label={`Modifier ${t.name}`} title="Nom, couleur, dossier" onClick={() => setEditing(t.id)}><I n="edit" s={18} /></button>}
         </div>
         {on && (
           <div className="trk__in">
+            <TraceCard track={t} load={load} onHover={onHover} />
             <LinkedPlaces title={false} coords={t.coords} places={places} adding={adding === t.id} onAdding={() => setAdding(adding === t.id ? null : t.id)} onChange={(p) => onPlaces(t.id, p)} onOpen={onOpenRef} suggest={suggest} dragProps={(d) => dragProps(ref(d.ref))} />
+            <button type="button" className="link" onClick={() => onOpenTrack(t)}>Ouvrir la fiche</button>
             {t.id !== "route" && <button type="button" className="link" onClick={() => onReshape(t)}>Modifier le tracé</button>}
-            <button type="button" className="link" onClick={() => onOpenTrack(t)}>{t.id === "route" ? "Modifier l'itinéraire" : "Profil, durée et export"}</button>
           </div>
         )}
       </li>
@@ -149,19 +152,20 @@ export function LibraryPanel({ spots, tracks, folders, setFolders, onCreateFolde
             <header>
               <button type="button" className="folder__name" aria-expanded={isOpen} onClick={() => setClosed((o) => { const n = new Set(o); if (n.has(fo.id)) n.delete(fo.id); else n.add(fo.id); return n; })}>
                 <span style={{ color: fo.color }}><I n="folder" s={21} /></span><b>{fo.name}</b><small>{items.length}</small></button>
-              <button type="button" className="ib" title={fo.hidden ? "Afficher sur la carte" : "Masquer sur la carte"} aria-label={`${fo.hidden ? "Afficher" : "Masquer"} ${fo.name}`} onClick={() => setFolders((l) => l.map((x) => (x.id === fo.id ? { ...x, hidden: !x.hidden } : x)))}><I n={fo.hidden ? "eyeoff" : "eye"} s={19} /></button>
+              <EyeButton hidden={fo.hidden} name={fo.name} onClick={() => setFolders((l) => l.map((x) => (x.id === fo.id ? { ...x, hidden: !x.hidden } : x)))} />
               <button type="button" className="ib" disabled={!items.length} aria-label={`Exporter ${fo.name} en GPX`} title="Exporter en GPX" onClick={() => onExportFolder(fo, items)}><I n="download" s={18} /></button>
               <button type="button" className="ib" aria-label={`Modifier le dossier ${fo.name}`} title="Modifier" onClick={() => setTarget(fo.id)}><I n="edit" s={18} /></button>
             </header>
             {isOpen && (shown.length ? (
               <ul className="list">{shown.map((x) => (x.coords ? x.id !== editingTrack && trackItem(x) : (
-                <li key={x.id} className="with-end" {...dragProps({ type: "spot", id: x.id, label: x.name })}>
+                <li key={x.id} className={`with-end ${isShown(x) ? "" : "is-off"}`} {...dragProps({ type: "spot", id: x.id, label: x.name })}>
                   <Grip />
                   <button type="button" className="row" onClick={() => onFocus(x)}>
                     <SpotBadge kind={x.kind} />
                     <span className="row__main"><b>{x.name}</b><small>{x.note || spotKind(x.kind).label}</small></span>
                     {sort === "near" && <span className="row__end">{fmtDist(haversine(center, where(x)))}</span>}
                   </button>
+                  <EyeButton hidden={!isShown(x)} name={x.name} onClick={() => onEye(x)} />
                   <button type="button" className="ib" aria-label={`Modifier ${x.name}`} onClick={() => setEditing(x.id)}><I n="edit" s={18} /></button>
                 </li>
               )))}</ul>

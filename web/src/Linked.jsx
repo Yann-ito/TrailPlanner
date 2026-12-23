@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtDist } from "./core.jsx";
 import { I, Sym, SpotBadge, kindLabel, iconFor } from "./ui.jsx";
 import { traceColors } from "./omStyle.js";
+import { haptic } from "./native.js";
 
 export const NEARBY_M = 300;
 export const sameRef = (a, b) => !!((a.spotId && a.spotId === b.spotId) || (a.fid && a.fid === b.fid) || (Math.abs(a.lng - b.lng) < 1e-5 && Math.abs(a.lat - b.lat) < 1e-5));
@@ -25,7 +26,9 @@ export function along(coords, p) {
 }
 export const RefIcon = ({ p }) => (p.kind ? <SpotBadge kind={p.kind} s={28} /> : <span className="row__icon">{iconFor(p) ? <Sym n={iconFor(p)} s={24} /> : <I n="to" s={20} />}</span>);
 export const Swatch = ({ color }) => { const t = traceColors(color); return <span className="swatch" style={{ background: t.color, borderColor: t.halo, outlineColor: t.edge }} />; };
-export const Grip = () => <button type="button" className="grip" tabIndex={-1} aria-hidden="true"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor"><circle cx="3" cy="3" r="1.600" /><circle cx="9" cy="3" r="1.600" /><circle cx="3" cy="9" r="1.600" /><circle cx="9" cy="9" r="1.600" /><circle cx="3" cy="15" r="1.600" /><circle cx="9" cy="15" r="1.600" /></svg></button>;
+/* iOS décide de faire défiler dès le premier contact : la poignée le refuse à ce moment-là */
+const still = (el) => { const no = (e) => { if (e.cancelable) e.preventDefault(); }; el?.addEventListener("touchstart", no, { passive: false }); el?.addEventListener("touchmove", no, { passive: false }); };
+export const Grip = () => <button ref={still} type="button" className="grip" tabIndex={-1} aria-hidden="true"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor"><circle cx="3" cy="3" r="1.600" /><circle cx="9" cy="3" r="1.600" /><circle cx="3" cy="9" r="1.600" /><circle cx="9" cy="9" r="1.600" /><circle cx="3" cy="15" r="1.600" /><circle cx="9" cy="15" r="1.600" /></svg></button>;
 
 export function LinkedPlaces({ title = true, coords, places, adding, onAdding, onChange, onOpen, suggest, dragProps }) {
   const [near, setNear] = useState(null); // null = fermé
@@ -69,16 +72,34 @@ export function useDrag(onDrop, onHover) {
       const from = { x: e.clientX, y: e.clientY };
       const scroller = e.currentTarget.closest(".panel__body");
       let at = from; let on = false; let over = null; let raf = 0; let wait = 0;
-      const target = () => { const el = document.elementFromPoint(at.x, at.y); return (item.type === "track" ? el?.closest('[data-drop^="folder:"]') : el?.closest("[data-drop]"))?.dataset.drop ?? null; };
-      const look = () => { const o = target(); if (o !== over) { over = o; clearTimeout(wait); if (o) wait = setTimeout(() => cb.current.onHover?.(o), 550); } setDrag({ item, ...at, over }); };
-      const roll = () => { // la liste défile quand on approche du bord
+      // étapes : place d'origine de chaque ligne, sans compter son déplacement à l'écran
+      const list = item.type === "stop" ? e.currentTarget.parentElement : null;
+      const rows = list && (() => { const y0 = list.getBoundingClientRect().top - list.offsetTop; return [...list.querySelectorAll("[data-drop]")].map((el) => ({ id: el.dataset.drop, top: y0 + el.offsetTop, bottom: y0 + el.offsetTop + el.offsetHeight })); });
+      const scroll0 = scroller?.scrollTop ?? 0;
+      const size = e.currentTarget.offsetHeight;
+      const target = () => {
+        if (rows) { // une étape prend la place la plus proche, même si le doigt sort de la liste
+          let best = null; let gap = Infinity;
+          for (const q of rows()) { const d = Math.abs(at.y - (q.top + q.bottom) / 2); if (d < gap) { gap = d; best = q; } }
+          return best?.id ?? null;
+        }
+        const el = document.elementFromPoint(at.x, at.y);
+        return (item.type === "track" ? el?.closest('[data-drop^="folder:"]') : el?.closest("[data-drop]"))?.dataset.drop ?? null;
+      };
+      const look = () => { const o = target(); if (o !== over) { if (rows && over) haptic(); over = o; clearTimeout(wait); if (o) wait = setTimeout(() => cb.current.onHover?.(o), 550); } setDrag({ item, ...at, over, size, dy: at.y - from.y + (scroller?.scrollTop ?? 0) - scroll0 }); };
+      let since = 0;
+      const roll = (t) => { // près du bord, la liste avance doucement, sans dépasser sa première ni sa dernière ligne
         raf = requestAnimationFrame(roll);
         if (!scroller) return;
         const r = scroller.getBoundingClientRect();
-        const v = at.y < r.top + 44 ? at.y - r.top - 44 : at.y > r.bottom - 44 ? at.y - r.bottom + 44 : 0;
-        if (v) { scroller.scrollTop += Math.max(-12, Math.min(12, v / 4)); look(); }
+        let v = at.y < r.top + 36 && at.y < from.y - 12 ? at.y - r.top - 36 : at.y > r.bottom - 36 && at.y > from.y + 12 ? at.y - r.bottom + 36 : 0;
+        if (v && rows) { const l = rows(); const room = v < 0 ? l[0].top - r.top : l[l.length - 1].bottom - r.bottom; v = v < 0 ? Math.min(0, Math.max(v, room * 6)) : Math.max(0, Math.min(v, room * 6)); }
+        if (!v) { since = 0; return; }
+        since ||= t;
+        if (t - since < 180) return;
+        scroller.scrollTop += Math.sign(v) * Math.max(1, Math.min(6, Math.abs(v) / 6)); look();
       };
-      const move = (ev) => { at = { x: ev.clientX, y: ev.clientY }; if (!on) { if (Math.hypot(at.x - from.x, at.y - from.y) < 6) return; on = true; document.body.classList.add("is-dragging"); roll(); } ev.preventDefault(); look(); };
+      const move = (ev) => { if (ev.pointerId !== e.pointerId) return; at = { x: ev.clientX, y: ev.clientY }; if (!on) { if (Math.hypot(at.x - from.x, at.y - from.y) < 6) return; on = true; document.body.classList.add("is-dragging"); haptic(); raf = requestAnimationFrame(roll); } ev.preventDefault(); look(); };
       const end = (ok) => {
         cancelAnimationFrame(raf); clearTimeout(wait); stop.current = null;
         window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel); window.removeEventListener("keydown", key, true);
@@ -98,4 +119,12 @@ export function useDrag(onDrop, onHover) {
   }), []);
   return { drag, props };
 }
+/** Déplacement des lignes pendant qu'on trie : celle que l'on tient suit le doigt, les autres lui font place */
+export const slide = (drag, i, n) => {
+  if (!drag || drag.item.type !== "stop") return undefined;
+  const from = drag.item.i; const to = drag.over ? Number(drag.over.slice(5)) : from;
+  if (i === from) return { transform: `translateY(${Math.max(-from * drag.size, Math.min((n - 1 - from) * drag.size, drag.dy))}px)`, position: "relative", zIndex: 2 };
+  const by = i > from && i <= to ? -drag.size : i < from && i >= to ? drag.size : 0;
+  return { transform: `translateY(${by}px)`, transition: "transform .16s" };
+};
 export const Ghost = ({ drag }) => drag && <div className="ghost" style={{ transform: `translate(${drag.x + 12}px, ${drag.y + 8}px)` }}>{drag.item.type === "track" ? <I n="route" s={18} /> : <I n="to" s={18} />}{drag.item.label}</div>;

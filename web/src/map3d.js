@@ -90,6 +90,7 @@ export function farDetail(map) {
 }
 
 /* ── Câbles ─────────────────────────────────────────────────── */
+export const CABLES_FROM = 13;
 /* Hauteur minimale au-dessus du sol, hauteur maximale avant d'ajouter un pylône */
 const CABLE = { cable_car: [18, 1e9], gondola: [12, 45], mixed_lift: [11, 35], chair_lift: [9, 28], zip_line: [6, 1e9] };
 const DRAG = [5, 11];
@@ -146,11 +147,12 @@ precision mediump float; in vec4 v_c; out vec4 o; void main(){ o=vec4(v_c.rgb*v_
 
 /** Couche MapLibre : câbles et pylônes en vraie 3D (non drapés sur le relief) */
 export function liftLayer(map) {
-  let gl; let prog; let buf; let vao; let loc; let count = 0; let origin = [0, 0]; let seq = 0; let last = "";
+  let gl; let prog; let buf; let vao; let loc; let count = 0; let origin = [0, 0]; let pylons = 0; let seq = 0; let last = ""; let timer = 0;
   const build = (lifts) => {
-    if (!lifts.length) { count = 0; return; }
+    if (!lifts.length) { count = 0; pylons = 0; return; }
     origin = [mx(lifts[0][0].lng), my(lifts[0][0].lat)];
     const v = [];
+    const posts = [];
     const seg = (a, b, width, c) => { for (const [t, side] of [[0, -1], [1, -1], [1, 1], [0, -1], [1, 1], [0, 1]]) v.push(...a, ...b, t, side * (t ? -1 : 1) * (t ? -1 : 1), width, ...c); };
     for (const l of lifts) {
       const p = l.map((q) => {
@@ -159,19 +161,22 @@ export function liftLayer(map) {
         return { top: [...xy, (q.ground * EXAGGERATION + (q.top - q.ground)) * k / EXAGGERATION], low: [...xy, (q.ground * EXAGGERATION - 3) * k / EXAGGERATION] };
       });
       p.forEach((q, i) => {
-        seg(q.low, q.top, 2.6, [0.2, 0.22, 0.24, 1]);
+        posts.push([q.low, q.top]);
         if (i) { seg(p[i - 1].top, q.top, 4, [1, 1, 1, 0.55]); seg(p[i - 1].top, q.top, 1.9, [0.13, 0.14, 0.16, 1]); }
       });
     }
+    count = v.length / 13;
+    for (const [low, top] of posts) seg(low, top, 2.6, [0.2, 0.22, 0.24, 1]); // à la fin : on peut dessiner les câbles sans eux
+    pylons = v.length / 13;
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
-    count = v.length / 13;
   };
   const refresh = async () => {
-    if (!gl || map.getZoom() < 11.5) return;
+    if (!gl || map.isMoving()) return;
+    if (map.getZoom() < CABLES_FROM - 0.3) { seq += 1; return; } // de loin, la ligne tracée au sol suffit
     const b = map.getBounds();
     const c = map.getCenter();
-    const r = Math.min(0.09, 360 / 2 ** map.getZoom() * 1.6);
+    const r = Math.min(0.045, 360 / 2 ** map.getZoom() * 1.6); // 5 km : au-delà un câble ne se voit pas
     const box = [Math.max(b.getWest(), c.lng - r * 1.4), Math.max(b.getSouth(), c.lat - r), Math.min(b.getEast(), c.lng + r * 1.4), Math.min(b.getNorth(), c.lat + r)];
     const key = box.map((x) => x.toFixed(2)).join();
     if (key === last) return;
@@ -184,6 +189,7 @@ export function liftLayer(map) {
     build(ready.filter((p) => p?.length > 1));
     map.triggerRepaint();
   };
+  const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 250); }; // une fois la carte posée, pas pendant le geste
   return {
     id: "lifts-3d", type: "custom", renderingMode: "3d",
     onAdd(_, g) {
@@ -199,12 +205,13 @@ export function liftLayer(map) {
       gl.bindVertexArray(null);
       loc = { m: gl.getUniformLocation(prog, "u_m"), px: gl.getUniformLocation(prog, "u_px") };
       last = "";
-      map.on("moveend", refresh);
-      refresh();
+      map.on("moveend", later);
+      later();
     },
-    onRemove() { map.off("moveend", refresh); seq += 1; gl?.deleteBuffer(buf); gl?.deleteProgram(prog); gl = null; count = 0; },
+    onRemove() { map.off("moveend", later); clearTimeout(timer); seq += 1; gl?.deleteBuffer(buf); gl?.deleteProgram(prog); gl = null; count = 0; },
     render(g, args) {
-      if (!count) return;
+      const z = map.getZoom();
+      if (!count || z < CABLES_FROM) return;
       const m = Float64Array.from(args.defaultProjectionData.mainMatrix);
       for (let i = 0; i < 4; i++) m[12 + i] += m[i] * origin[0] + m[4 + i] * origin[1];
       g.useProgram(prog);
@@ -213,7 +220,7 @@ export function liftLayer(map) {
       g.uniform2f(loc.px, g.drawingBufferWidth / ratio, g.drawingBufferHeight / ratio);
       g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA); g.disable(g.CULL_FACE);
       g.bindVertexArray(vao);
-      g.drawArrays(g.TRIANGLES, 0, count);
+      g.drawArrays(g.TRIANGLES, 0, z >= 14 ? pylons : count);
       g.bindVertexArray(null);
     },
     refresh,

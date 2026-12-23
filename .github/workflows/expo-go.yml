@@ -1,0 +1,64 @@
+name: QR code pour Expo Go
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/expo-go.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: expo-go
+  cancel-in-progress: true
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_NO_TELEMETRY: 1
+      CANAL: iphone
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Clé Expo présente ?
+        id: cle
+        working-directory: .
+        run: |
+          if [ -n "$EXPO_TOKEN" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "Rien n'est publié : il manque la clé \`EXPO_TOKEN\`. Marche à suivre dans \`mobile/LISEZMOI.md\`, partie « Expo Go »." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        if: steps.cle.outputs.ok
+      - uses: actions/setup-node@v4
+        if: steps.cle.outputs.ok
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Préparer
+        if: steps.cle.outputs.ok
+        run: |
+          npm ci
+          npx expo install expo-updates
+          npm install --global eas-cli@28.5.0
+          eas init --force --non-interactive
+          node -e '
+            const fs = require("fs"); const j = JSON.parse(fs.readFileSync("app.json")); const e = j.expo;
+            const id = e.extra.eas.projectId;
+            e.updates = { url: "https://u.expo.dev/" + id };
+            e.runtimeVersion = { policy: "sdkVersion" }; // Expo Go ne charge que la version de son propre SDK
+            fs.writeFileSync("app.json", JSON.stringify(j, null, 2));
+            fs.appendFileSync(process.env.GITHUB_ENV, "PROJET=" + id + "\nCOMPTE=" + e.owner + "\n");
+          '
+      - name: Publier
+        if: steps.cle.outputs.ok
+        run: |
+          eas update --channel "$CANAL" --platform ios --environment production --message "Version ${GITHUB_SHA:0:7}" --json > publication.json
+          node -e '
+            const u = JSON.parse(require("fs").readFileSync("publication.json"));
+            const v = (Array.isArray(u) ? u : [u])[0].runtimeVersion;
+            const q = "projectId=" + process.env.PROJET + "&runtimeVersion=" + encodeURIComponent(v) + "&channel=" + process.env.CANAL;
+            const lien = "exp://u.expo.dev/" + process.env.PROJET + "?runtime-version=" + encodeURIComponent(v) + "&channel-name=" + process.env.CANAL;
+            const t = ["## Scannez avec l’appareil photo de l’iPhone", "", "<img src=\"https://qr.expo.dev/eas-update?" + q + "\" width=\"320\">", "", "1. Installez Expo Go (App Store) et connectez-vous avec le compte **" + process.env.COMPTE + "**.", "2. Scannez ce code. Il reste le même aux prochaines versions.", "", "Lien direct : `" + lien + "`", ""].join("\n");
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, t); console.log(lien);
+          '

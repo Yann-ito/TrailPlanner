@@ -145,14 +145,16 @@ function trailPart(z, x, y) {
     const p = (async () => {
       const lines = [];
       const points = [];
+      const lifts = [];
       const buf = await loadTile(z, x, y);
-      if (!buf.byteLength) return { lines, points };
+      if (!buf.byteLength) return { lines, points, lifts };
       await breathe();
       const layers = new VectorTile(new Pbf(buf)).layers;
       const t = layers.transportation;
       for (let k = 0; t && k < t.length; k++) {
         const f = t.feature(k);
         const p2 = f.properties;
+        if (p2.class === "aerialway" && f.type === 2) { cutLift(f, t.extent, x, y, lifts); continue; }
         if (f.type !== 2 || !TRAIL_CLASSES.has(p2.class) || SKIP_SUB.has(p2.subclass) || p2.indoor) continue;
         const tags = {};
         for (const q of KEEP) if (p2[q] != null) tags[q] = p2[q];
@@ -169,7 +171,7 @@ function trailPart(z, x, y) {
         for (const nk of ["name", "name:fr", "name:latin"]) if (q[nk]) tags[nk] = q[nk];
         points.push([f.id, (g.x * 4096) / poi.extent, (g.y * 4096) / poi.extent, tags]);
       }
-      return { lines, points };
+      return { lines, points, lifts };
     })();
     p.catch(() => partCache.delete(key));
     partCache.set(key, p);
@@ -243,6 +245,45 @@ function gradeLines(z, x, y, lines) {
       if (run.length > 1) by[g].push(run);
     }
     by.forEach((list, g) => { if (list.length) out.push([g ? { ...tags, grade: g } : tags, list]); });
+  }
+  return out;
+}
+
+/** Longueur difficile et experte d'un tracé, en mètres ; `known` : la difficulté des chemins de la zone est connue */
+export function gradesAlong(coords) {
+  const out = { hard: 0, expert: 0, known: false };
+  if (coords.length < 2) return out;
+  const [cx, cy] = coords[coords.length >> 1];
+  out.known = gradeCells.has(`s/${Math.floor(cx / CELL)},${Math.floor(cy / CELL)}`);
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of coords) { b[0] = Math.min(b[0], x * 1e5); b[1] = Math.min(b[1], y * 1e5); b[2] = Math.max(b[2], x * 1e5); b[3] = Math.max(b[3], y * 1e5); }
+  const kx = Math.cos((cy * Math.PI) / 180) * 1.1132; const ky = 1.1132; // 1e-5 degré en mètres
+  const S = 60; // m
+  const grid = new Map();
+  for (const { ways } of gradeCells.values()) for (const w of ways) {
+    if (w.box[0] > b[2] + 20 || w.box[2] < b[0] - 20 || w.box[1] > b[3] + 20 || w.box[3] < b[1] - 20) continue;
+    for (let i = 3; i < w.p.length; i += 2) {
+      const s = [w.p[i - 2] * kx, w.p[i - 1] * ky, w.p[i] * kx, w.p[i + 1] * ky, w.g];
+      for (let gx = Math.floor((Math.min(s[0], s[2]) - 12) / S); gx <= Math.floor((Math.max(s[0], s[2]) + 12) / S); gx++) for (let gy = Math.floor((Math.min(s[1], s[3]) - 12) / S); gy <= Math.floor((Math.max(s[1], s[3]) + 12) / S); gy++) { const k = `${gx},${gy}`; const c = grid.get(k); if (c) c.push(s); else grid.set(k, [s]); }
+    }
+  }
+  if (!grid.size) return out;
+  for (let i = 1; i < coords.length; i++) {
+    const [ax, ay, bx, by] = [coords[i - 1][0] * 1e5 * kx, coords[i - 1][1] * 1e5 * ky, coords[i][0] * 1e5 * kx, coords[i][1] * 1e5 * ky];
+    const len = Math.hypot(bx - ax, by - ay);
+    const n = Math.max(1, Math.ceil(len / 25));
+    for (let q = 0; q < n; q++) {
+      const t = (q + 0.5) / n; const mx = ax + (bx - ax) * t; const my = ay + (by - ay) * t;
+      let best = 12; let g = 0;
+      for (const s of grid.get(`${Math.floor(mx / S)},${Math.floor(my / S)}`) ?? []) {
+        const ex = s[2] - s[0]; const ey = s[3] - s[1]; const l = ex * ex + ey * ey;
+        if (!l || (len > 6 && Math.abs((bx - ax) * ex + (by - ay) * ey) < 0.7 * len * Math.sqrt(l))) continue;
+        const u = Math.max(0, Math.min(1, ((mx - s[0]) * ex + (my - s[1]) * ey) / l));
+        const d = Math.hypot(s[0] + u * ex - mx, s[1] + u * ey - my);
+        if (d < best) { best = d; g = s[4]; }
+      }
+      if (g === 1) out.hard += len / n; else if (g === 2) out.expert += len / n;
+    }
   }
   return out;
 }
@@ -401,47 +442,21 @@ function cellsOf(region) {
 }
 
 /* ── Remontées mécaniques : tronçons des tuiles recollés en lignes entières ── */
-const liftTiles = new Map();
-function liftTile(x, y) {
-  const k = `${x}/${y}`;
-  if (!liftTiles.has(k)) {
-    const p = loadTile(MAX_ZOOM, x, y).then((buf) => {
-      const out = { segs: [], names: [] };
-      if (!buf.byteLength) return out;
-      const layers = new VectorTile(new Pbf(buf)).layers;
-      for (const [L, dst] of [["transportation", out.segs], ["transportation_name", out.names]]) {
-        const l = layers[L];
-        if (!l) continue;
-        for (let i = 0; i < l.length; i++) {
-          const f = l.feature(i);
-          const pr = f.properties;
-          if (pr.class !== "aerialway" || f.type !== 2) continue;
-          for (const g of f.loadGeometry()) {
-            const E = l.extent;
-            const pts = g.map((q) => [q.x, q.y]);
-            if (L === "transportation_name") { dst.push({ name: pr["name:fr"] ?? pr.name ?? pr["name:latin"], pts: pts.map(([a, b]) => [x + a / E, y + b / E]) }); continue; }
-            // découpe au bord de la tuile
-            let cur = null;
-            for (let j = 1; j < pts.length; j++) {
-              const [ax, ay] = pts[j - 1]; const [bx, by] = pts[j];
-              let t0 = 0; let t1 = 1; let ok = true;
-              for (const [d, q] of [[ax - bx, ax], [bx - ax, E - ax], [ay - by, ay], [by - ay, E - ay]]) { if (!d) { if (q < 0) ok = false; } else if (d < 0) t0 = Math.max(t0, q / d); else t1 = Math.min(t1, q / d); }
-              if (!ok || t0 >= t1) { cur = null; continue; }
-              const at = (t) => [x + (ax + (bx - ax) * t) / E, y + (ay + (by - ay) * t) / E];
-              if (!cur || t0 > 0) { cur = { type: pr.subclass, pts: [at(t0)] }; dst.push(cur); }
-              cur.pts.push(at(t1));
-              if (t1 < 1) cur = null;
-            }
-          }
-        }
-      }
-      return out;
-    });
-    p.catch(() => liftTiles.delete(k));
-    liftTiles.set(k, p);
-    if (liftTiles.size > 600) liftTiles.delete(liftTiles.keys().next().value);
+/** Découpe une ligne au bord de sa tuile */
+function cutLift(f, E, x, y, dst) {
+  for (const g of f.loadGeometry()) {
+    let cur = null;
+    for (let j = 1; j < g.length; j++) {
+      const { x: ax, y: ay } = g[j - 1]; const { x: bx, y: by } = g[j];
+      let t0 = 0; let t1 = 1; let ok = true;
+      for (const [d, q] of [[ax - bx, ax], [bx - ax, E - ax], [ay - by, ay], [by - ay, E - ay]]) { if (!d) { if (q < 0) ok = false; } else if (d < 0) t0 = Math.max(t0, q / d); else t1 = Math.min(t1, q / d); }
+      if (!ok || t0 >= t1) { cur = null; continue; }
+      const at = (t) => [x + (ax + (bx - ax) * t) / E, y + (ay + (by - ay) * t) / E];
+      if (!cur || t0 > 0) { cur = { type: f.properties.subclass, pts: [at(t0)] }; dst.push(cur); }
+      cur.pts.push(at(t1));
+      if (t1 < 1) cur = null;
+    }
   }
-  return liftTiles.get(k);
 }
 const liftStore = new Map(); // ligne entière → même objet d'un appel à l'autre (profil conservé)
 export async function liftsIn([w, s, e, n]) {
@@ -451,15 +466,14 @@ export async function liftsIn([w, s, e, n]) {
   if (todo.length > 90) return [];
   const seen = new Set(todo.map((t) => t.join("/")));
   const segs = [];
-  const names = [];
   for (let list = todo, round = 0; list.length && round < 5; round++) {
     const next = [];
     await Promise.all(list.map(async ([x, y]) => {
-      const t = await liftTile(x, y).catch(() => null);
-      if (!t) return;
-      segs.push(...t.segs); names.push(...t.names);
+      const t = await trailPart(MAX_ZOOM, x, y).catch(() => null);
+      if (!t?.lifts?.length) return;
+      segs.push(...t.lifts);
       // une ligne coupée au bord continue dans la tuile voisine
-      for (const g of t.segs) for (const [px, py] of [g.pts[0], g.pts[g.pts.length - 1]]) {
+      for (const g of t.lifts) for (const [px, py] of [g.pts[0], g.pts[g.pts.length - 1]]) {
         for (const [nx, ny, hit] of [[x - 1, y, px <= x + 1e-6], [x + 1, y, px >= x + 1 - 1e-6], [x, y - 1, py <= y + 1e-6], [x, y + 1, py >= y + 1 - 1e-6]]) {
           const k = `${nx}/${ny}`;
           if (hit && !seen.has(k)) { seen.add(k); next.push([nx, ny]); }
