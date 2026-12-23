@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   ipa:
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel # Expo SDK 58 demande un Xcode récent (26.6 ici)
     timeout-minutes: 90
     env:
       EXPO_NO_TELEMETRY: 1
