@@ -1,0 +1,36 @@
+name: Fabriquer l'application iPhone
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ipa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          PROJET=$(find . -name TrailPlanner.xcodeproj -maxdepth 4 | head -1)
+          xcodebuild -project "$PROJET" -scheme TrailPlanner -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee journal.txt
+      - name: Emballer
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/TrailPlanner.app Payload/
+          zip -qry TrailPlanner.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrailPlanner-ipa
+          path: TrailPlanner.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: journal-erreurs
+          path: journal.txt

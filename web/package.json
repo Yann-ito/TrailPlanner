@@ -1,0 +1,19 @@
+{
+  "name": "trailplanner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Carte de randonnée : itinéraires, GPS, cartes hors ligne et impression",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "^2.0.5",
+    "esbuild": "^0.28.2",
+    "maplibre-contour": "^0.2.0",
+    "maplibre-gl": "^6.20.0",
+    "pbf": "^4.0.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vt-pbf": "^3.1.3"
+  }
+}
